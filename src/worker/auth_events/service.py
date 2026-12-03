@@ -1,3 +1,4 @@
+from src.core.db.uow import UnitOfWork
 from src.core.profiles.enums import ProfileSync
 from src.core.profiles.service import Profiles
 from src.worker.auth_events.dto import UserEvent
@@ -5,15 +6,18 @@ from src.worker.auth_events.enums import EventOutcome
 
 
 class AuthEventsService:
-    """Профиль из событий auth: регистрация создаёт его, смена почты обновляет копию почты.
+    """Фиксирует полученное событие и копию почты в одной транзакции."""
 
-    Оба события значат одно и обрабатываются одинаково, поэтому повтор, дубль и обгон
-    событий ничего не портят.
-    """
-
-    def __init__(self, profiles: Profiles) -> None:
+    def __init__(self, profiles: Profiles, uow: UnitOfWork) -> None:
         self._profiles = profiles
+        self._uow = uow
 
     async def apply(self, event: UserEvent) -> EventOutcome:
-        synced = await self._profiles.sync(event.user_id, event.email, event.occurred_at)
+        if not await self._uow.accept_message("auth.user-email", event.message):
+            return EventOutcome.DUPLICATE
+        user, synced = await self._profiles.sync(
+            event.user_id, event.email, event.message.occurred_at, event.source_version
+        )
+        await self._uow.commit()
+        await self._profiles.committed(user, synced)
         return EventOutcome.STALE if synced == ProfileSync.STALE else EventOutcome.APPLIED

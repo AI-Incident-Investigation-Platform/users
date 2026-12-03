@@ -1,7 +1,6 @@
 from src.core.errors import (
     PersistenceConflictError,
     PersistenceUnavailableError,
-    RuleViolationError,
 )
 
 
@@ -17,8 +16,3 @@ class IntegrityViolationError(PersistenceConflictError):
     def __init__(self, constraint: str | None) -> None:
         super().__init__({"constraint": constraint})
         self.constraint = constraint
-
-
-class InvalidCursorError(RuleViolationError):
-    code = "request.invalid_cursor"
-    message = "Некорректный курсор страницы"

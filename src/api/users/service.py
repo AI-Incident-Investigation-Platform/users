@@ -145,9 +145,9 @@ class UserService:
         """Свободен ли юзернейм; своё текущее имя считается свободным."""
         return not await self._usernames.is_taken(username, current_user.user_id)
 
-    async def search(self, text: str, cursor: str | None, limit: int) -> Page[UserDTO]:
-        rows = await self._uow.users.search(text.lower(), Page.decode_cursor(cursor), limit + 1)
-        return Page.from_rows(rows, limit, UserDTO.from_orm)
+    async def search(self, text: str, page: int, per_page: int) -> Page[UserDTO]:
+        rows, total = await self._uow.users.search(text.lower(), page, per_page)
+        return Page.from_rows(rows, page, per_page, total, UserDTO.from_orm)
 
     async def lookup(self, user_ids: Collection[UUID]) -> tuple[UserDTO, ...]:
         """Профили по списку id; неизвестные id пропускаются."""
@@ -159,20 +159,25 @@ class UserService:
         if user is not None:
             return user
         await self._uow.rollback()
+        as_of = datetime.now(UTC)
         account = await self._auth.get_account(current_user.access_token)
         if account.user_id != current_user.user_id:
             raise InternalError(
                 {"user_id": str(current_user.user_id), "reason": "auth_me_mismatch"}
             )
-        synced = await self._profiles.sync(account.user_id, account.email, datetime.now(UTC))
-        user = await self._uow.users.get_for_update(current_user.user_id)
-        if user is None:
-            raise InternalError({"user_id": str(current_user.user_id), "reason": "profile_missing"})
+        user, synced = await self._profiles.ensure(account.user_id, account.email, as_of)
         if synced == ProfileSync.CREATED:
+            await self._uow.commit()
+            await self._profiles.committed(user, synced)
             log.info(
                 "Профиль создан по запросу раньше события регистрации",
                 extra={"event": "users.profile_created_on_demand", "user_id": str(user.id)},
             )
+            user = await self._uow.users.get_for_update(current_user.user_id)
+            if user is None:
+                raise InternalError(
+                    {"user_id": str(current_user.user_id), "reason": "profile_missing"}
+                )
         return user
 
     async def _delete_object(self, user_id: UUID, avatar_id: UUID | None) -> None:

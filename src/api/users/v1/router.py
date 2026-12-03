@@ -99,13 +99,16 @@ async def search_users(
     q: Annotated[str, Query(min_length=1, max_length=100)],
     service: FromDishka[UserService],
     current_user: FromDishka[CurrentUser],
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=cfg.search.max_limit)] = cfg.search.default_limit,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=cfg.search.max_limit)] = cfg.search.default_limit,
 ) -> UsersPageResponse:
-    page = await service.search(q, cursor, limit)
+    result = await service.search(q, page, per_page)
     return UsersPageResponse(
-        items=[UserResponse.model_validate(user, from_attributes=True) for user in page.items],
-        next_cursor=page.next_cursor,
+        items=[UserResponse.model_validate(user, from_attributes=True) for user in result.items],
+        page=result.page,
+        per_page=result.per_page,
+        total=result.total,
+        pages=result.pages,
     )
 
 

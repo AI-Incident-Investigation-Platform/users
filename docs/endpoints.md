@@ -28,7 +28,7 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | `DELETE /api/v1/users/me/avatar` | браузер | — | `204`; повтор — тоже `204` |
 | `GET /api/v1/users/{user_id}/avatar` | браузер | `v` — версия из `avatar_url` | `200` картинка, `Cache-Control: private, max-age=2592000, immutable` |
 | `GET /api/v1/users/username-availability` | браузер | `username` | `200` `{username, available}`; своё имя — свободно |
-| `GET /api/v1/users` | браузер | `q` (1–100), `cursor`, `limit` (1–50, 20) | `200` `{items: [User], next_cursor}` |
+| `GET /api/v1/users` | браузер | `q` (1–100), `page`, `per_page` (1–50, 20) | `200` `{items: [User], page, per_page, total, pages}` |
 | `GET /api/v1/users/lookup` | браузер, `projects` | `ids` (повторяется, 1–100) | `200` `{items: [User]}`; неизвестные id пропущены |
 | `GET /api/v1/users/{user_id}` | браузер | — | `200` `User` |
 
@@ -56,11 +56,19 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
   /api/v1/auth/me` (с токеном пользователя), и позднее событие его не
   дублирует.
 
+## Внутренний API
+
+`GET /internal/v1/users/{user_id}/email` — только для воркера `email` со
+служебным токеном `aud=users` и scope `users.email.read`. Возвращает
+`200 {"email":"..."}` с `Cache-Control: no-store`, `404`, если профиль
+ещё не создан, `401` при неверном токене и `403` при отсутствии права.
+Traefik этот маршрут не публикует.
+
 ## События
 
 | Очередь | Откуда | Что делает |
 |---|---|---|
-| `users.auth-events` ← `auth.events`, ключ `user.*` | `auth` | `user.registered` и `user.email_changed` `{event_id, type, occurred_at, user_id, email}`: создают профиль, если его нет, и записывают почту, если событие новее записанного |
+| `users.auth-events` ← `auth.events`, ключ `user.*` | `auth` | `user.registered` и `user.email_changed`: старое тело `{event_id, type, occurred_at, user_id, email}` или `MessageV1` с `data={user_id, email, source_version}`. Создают профиль или обновляют почту; повторы отсекает inbox |
 | `users.auth-events.retry` | сам сервис | событие после временного отказа (БД, кэш) ждёт 5 с и возвращается в основную очередь; до 60 попыток |
 | `users.auth-events.dead` | сам сервис | битое событие, непредвиденная ошибка или исчерпанные попытки; хранится 14 дней |
 
@@ -89,7 +97,6 @@ request_id, details?}}`; `request_id` — `trace_id` запроса, он же �
 | `storage.unavailable`, `storage.timeout`, `storage.bad_response` | 503, 504, 502 | SeaweedFS недоступен, не ответил или отказал |
 | `user.username_taken` | 409 | юзернейм занят |
 | `request.invalid` | 422 | юзернейм, часовой пояс, рабочее время или параметры не прошли проверку; поля — в `details.errors` |
-| `request.invalid_cursor` | 422 | курсор страницы испорчен |
 | `auth.unavailable`, `auth.bad_response` | 503, 502 | ключ токена неизвестен, а JWKS `auth` не получить; или своего профиля нет, а `auth/me` не получить |
 | `db.unavailable`, `cache.unavailable` | 503 | Postgres или Dragonfly недоступны |
 | `service.overloaded` | 503 | под перегружен; заголовок `Retry-After` |

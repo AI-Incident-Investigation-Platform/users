@@ -24,7 +24,7 @@ async def test_people_are_found_by_username_email_and_name(
     by_name = await client.get("/api/v1/users", params={"q": "агент"}, headers=yuri.headers)
     wildcard = await client.get("/api/v1/users", params={"q": "%"}, headers=yuri.headers)
     first_page = await client.get(
-        "/api/v1/users", params={"q": "o", "limit": 1}, headers=yuri.headers
+        "/api/v1/users", params={"q": "o", "per_page": 1}, headers=yuri.headers
     )
 
     assert found(by_username) == ["yuri"]
@@ -33,9 +33,9 @@ async def test_people_are_found_by_username_email_and_name(
     assert found(by_name) == ["oleg-ai"]
     assert found(wildcard) == []
     assert len(first_page.json()["items"]) == 1
-    assert first_page.json()["next_cursor"] is None or isinstance(
-        first_page.json()["next_cursor"], str
-    )
+    assert [first_page.json()[key] for key in ("page", "per_page")] == [1, 1]
+    assert first_page.json()["total"] >= 1
+    assert first_page.json()["pages"] >= 1
 
 
 @pytest.mark.case(id="USERS-SEARCH-002")

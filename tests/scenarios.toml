@@ -179,6 +179,12 @@ layer = "integration"
 domain = "users"
 
 [[scenario]]
+id = "USERS-EVENT-004"
+title = "MessageV1: старая версия не меняет почту, дубль пропускается, конфликт message_id уходит в dead-letter"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
 id = "USERS-PROFILE-001"
 title = "Первое сохранение завершает онбординг; PATCH меняет только присланные поля, null очищает имя и рабочее время, но не юзернейм"
 layer = "integration"
@@ -223,5 +229,10 @@ domain = "users"
 [[scenario]]
 id = "USERS-AVATAR-002"
 title = "Аватар — PNG, JPEG или WebP не больше предела; тип проверяется по содержимому и должен совпадать с Content-Type"
+layer = "integration"
+domain = "users"
+[[scenario]]
+id = "USERS-EMAIL-001"
+title = "Почту пользователя читает только email со служебным правом users.email.read"
 layer = "integration"
 domain = "users"

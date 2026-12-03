@@ -99,7 +99,10 @@ class UserResponse(BaseModel):
 
 class UsersPageResponse(BaseModel):
     items: list[UserResponse]
-    next_cursor: str | None
+    page: int
+    per_page: int
+    total: int
+    pages: int
 
 
 class UsersLookupResponse(BaseModel):

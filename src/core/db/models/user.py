@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, Index, SmallInteger, String, func
+from sqlalchemy import BigInteger, CheckConstraint, Index, SmallInteger, String, false, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,6 +40,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(254))
     # время события auth, которое последним записало почту: старое событие её не откатит
     email_synced_at: Mapped[datetime]
+    email_source_version: Mapped[int | None] = mapped_column(BigInteger)
+    email_is_versioned: Mapped[bool] = mapped_column(server_default=false())
     username: Mapped[str] = mapped_column(String(32), unique=True)
     display_name: Mapped[str | None] = mapped_column(String(120))
     timezone: Mapped[str] = mapped_column(String(64), server_default="UTC")

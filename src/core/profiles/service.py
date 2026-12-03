@@ -25,47 +25,79 @@ class Profiles:
         self._uow = uow
         self._usernames = usernames
 
-    async def sync(self, user_id: UUID, email: str, as_of: datetime) -> ProfileSync:
-        for _ in range(cfg.auth_events.conflict_retries):
-            user = await self._uow.users.get_for_update(user_id)
-            if user is not None:
-                return await self._sync_email(user, email, as_of)
-            try:
-                user = await self._create(user_id, email, as_of)
-            except IntegrityViolationError as exc:
-                await self._uow.rollback()
-                if exc.constraint not in {"pk_users", "uq_users_username"}:
-                    raise
-                continue
+    async def ensure(self, user_id: UUID, email: str, as_of: datetime) -> tuple[User, ProfileSync]:
+        """Создаёт профиль по auth/me, если событие ещё не успело его создать."""
+        return await self._sync(user_id, email, as_of, source_version=None, create_only=True)
+
+    async def sync(
+        self, user_id: UUID, email: str, as_of: datetime, source_version: int | None
+    ) -> tuple[User, ProfileSync]:
+        return await self._sync(user_id, email, as_of, source_version, create_only=False)
+
+    async def committed(self, user: User, outcome: ProfileSync) -> None:
+        if outcome == ProfileSync.CREATED:
             await self._usernames.remember(user.username)
             log.info(
                 "Профиль пользователя создан",
                 extra={"event": "users.profile_created", "user_id": str(user.id)},
             )
-            return ProfileSync.CREATED
+        elif outcome == ProfileSync.UPDATED:
+            log.info(
+                "Почта в профиле обновлена",
+                extra={"event": "users.email_synced", "user_id": str(user.id)},
+            )
+
+    async def _sync(
+        self,
+        user_id: UUID,
+        email: str,
+        as_of: datetime,
+        source_version: int | None,
+        *,
+        create_only: bool,
+    ) -> tuple[User, ProfileSync]:
+        for _ in range(cfg.auth_events.conflict_retries):
+            user = await self._uow.users.get_for_update(user_id)
+            if user is not None:
+                if create_only:
+                    return user, ProfileSync.STALE
+                return user, self._sync_email(user, email, as_of, source_version)
+            try:
+                async with self._uow.savepoint():
+                    user = User(
+                        id=user_id,
+                        email=email,
+                        email_synced_at=as_of,
+                        email_source_version=source_version,
+                        email_is_versioned=source_version is not None,
+                        username=await self._usernames.generate(email),
+                    )
+                    self._uow.users.add(user)
+                    await self._uow.flush()
+            except IntegrityViolationError as exc:
+                if exc.constraint not in {"pk_users", "uq_users_username"}:
+                    raise
+                continue
+            return user, ProfileSync.CREATED
         raise InternalError({"user_id": str(user_id), "reason": "conflict_retries"})
 
-    async def _create(self, user_id: UUID, email: str, as_of: datetime) -> User:
-        user = User(
-            id=user_id,
-            email=email,
-            email_synced_at=as_of,
-            username=await self._usernames.generate(email),
-        )
-        self._uow.users.add(user)
-        await self._uow.flush()
-        await self._uow.commit()
-        return user
-
-    async def _sync_email(self, user: User, email: str, as_of: datetime) -> ProfileSync:
-        if as_of <= user.email_synced_at:
-            await self._uow.rollback()
+    @staticmethod
+    def _sync_email(
+        user: User, email: str, as_of: datetime, source_version: int | None
+    ) -> ProfileSync:
+        if source_version is not None:
+            if (
+                user.email_source_version is not None
+                and source_version <= user.email_source_version
+            ):
+                return ProfileSync.STALE
+            user.email_source_version = source_version
+        # Время нужно только для старых сообщений и на границе двух форматов.
+        if (
+            source_version is None or not user.email_is_versioned
+        ) and as_of <= user.email_synced_at:
             return ProfileSync.STALE
         user.email = email
-        user.email_synced_at = as_of
-        await self._uow.commit()
-        log.info(
-            "Почта в профиле обновлена",
-            extra={"event": "users.email_synced", "user_id": str(user.id)},
-        )
+        user.email_synced_at = max(user.email_synced_at, as_of)
+        user.email_is_versioned = source_version is not None
         return ProfileSync.UPDATED

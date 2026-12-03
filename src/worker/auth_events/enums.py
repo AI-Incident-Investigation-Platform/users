@@ -11,5 +11,6 @@ class UserEventType(StrEnum):
 class EventOutcome(StrEnum):
     APPLIED = "applied"
     STALE = "stale"
+    DUPLICATE = "duplicate"
     RETRIED = "retried"
     DEAD = "dead"

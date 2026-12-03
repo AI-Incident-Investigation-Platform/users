@@ -2,9 +2,9 @@ import logging
 
 import aio_pika
 from aio_pika.abc import AbstractChannel, AbstractIncomingMessage, AbstractQueue
+from aio_pika.exceptions import AMQPError
 from dishka import AsyncContainer
 from opentelemetry import context, propagate, trace
-from pydantic import ValidationError
 
 from src.config import cfg
 from src.core.errors import (
@@ -15,10 +15,9 @@ from src.core.errors import (
     PersistenceUnavailableError,
 )
 from src.core.rabbitmq.connection import RabbitmqConnection
-from src.worker.auth_events.dto import UserEvent
 from src.worker.auth_events.enums import EventOutcome
 from src.worker.auth_events.metrics import AUTH_EVENTS
-from src.worker.auth_events.schemas import UserEventMessage
+from src.worker.auth_events.schemas import parse_user_event
 from src.worker.auth_events.service import AuthEventsService
 
 log = logging.getLogger(__name__)
@@ -44,7 +43,7 @@ class AuthEventsConsumer:
     async def run(self) -> None:
         """Ждёт брокер и начинает приём; HTTP-часть сервиса работает и без него."""
         connection = await self._connection.connect()
-        self._channel = await connection.channel()
+        self._channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
         await self._channel.set_qos(prefetch_count=cfg.auth_events.prefetch)
         queue = await self._declare_topology(self._channel)
         await queue.consume(self.handle)
@@ -65,18 +64,12 @@ class AuthEventsConsumer:
 
     async def _process(self, message: AbstractIncomingMessage, attempt: int) -> None:
         try:
-            body = UserEventMessage.model_validate_json(message.body)
-        except ValidationError:
+            event = parse_user_event(message.body)
+        except ValueError:
             await message.reject(requeue=False)
             self._record(EventOutcome.DEAD, "unknown", attempt, message.message_id)
             return
-        event = UserEvent(
-            event_id=body.event_id,
-            type=body.type,
-            occurred_at=body.occurred_at,
-            user_id=body.user_id,
-            email=body.email.lower(),
-        )
+        event_id = str(event.message.message_id)
         try:
             async with self._container() as request:
                 service = await request.get(AuthEventsService)
@@ -87,15 +80,19 @@ class AuthEventsConsumer:
             PersistenceUnavailableError,
         ) as exc:
             if attempt < cfg.auth_events.max_attempts:
-                await self._retry(message, attempt + 1)
+                try:
+                    await self._retry(message, attempt + 1)
+                except AMQPError, OSError, TimeoutError:
+                    await message.reject(requeue=True)
+                    return
                 await message.ack()
-                self._record(EventOutcome.RETRIED, event.type, attempt, event.event_id, exc)
+                self._record(EventOutcome.RETRIED, event.type, attempt, event_id, exc)
             else:
                 await message.reject(requeue=False)
-                self._record(EventOutcome.DEAD, event.type, attempt, event.event_id, exc)
+                self._record(EventOutcome.DEAD, event.type, attempt, event_id, exc)
         except Exception as exc:
             await message.reject(requeue=False)
-            self._record(EventOutcome.DEAD, event.type, attempt, event.event_id, exc)
+            self._record(EventOutcome.DEAD, event.type, attempt, event_id, exc)
         else:
             await message.ack()
             AUTH_EVENTS.labels(event.type.value, outcome.value).inc()
@@ -107,11 +104,15 @@ class AuthEventsConsumer:
             aio_pika.Message(
                 message.body,
                 message_id=message.message_id,
+                type=message.type,
+                timestamp=message.timestamp,
                 content_type=message.content_type,
                 delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
                 headers={**(message.headers or {}), ATTEMPT_HEADER: attempt},
             ),
             routing_key=f"{cfg.auth_events.queue}.retry",
+            mandatory=True,
+            timeout=cfg.rabbitmq.connect_timeout_seconds,
         )
 
     @staticmethod

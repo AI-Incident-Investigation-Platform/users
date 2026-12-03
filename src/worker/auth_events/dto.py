@@ -1,16 +1,15 @@
 from dataclasses import dataclass
-from datetime import datetime
 from uuid import UUID
+
+from aiip_kit.messaging.message import MessageV1
 
 from src.worker.auth_events.enums import UserEventType
 
 
 @dataclass(frozen=True)
 class UserEvent:
-    """Событие несёт полное состояние почты, а не разницу: повтор и порядок ему не страшны."""
-
-    event_id: str
+    message: MessageV1
     type: UserEventType
-    occurred_at: datetime
     user_id: UUID
     email: str
+    source_version: int | None
