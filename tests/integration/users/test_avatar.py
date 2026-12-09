@@ -1,7 +1,7 @@
 import pytest
 from httpx import AsyncClient, Response
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.s3.service import S3Service
 from src.main import container
 from tests.integration.conftest import Register

@@ -1,6 +1,6 @@
 from src.api.exc.users import AvatarInvalidError, AvatarTooLargeError
 from src.api.users.enums import AvatarFormat
-from src.config import cfg
+from src.core.config import cfg
 
 
 class AvatarImageParser:

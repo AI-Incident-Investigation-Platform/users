@@ -2,7 +2,7 @@ from aiip_kit.service_auth.verifier import JwtServiceTokenVerifier, ServiceToken
 from dishka import Provider, Scope, provide
 from fastapi import Request
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.security.authenticator import SessionAuthenticator
 from src.core.security.dto import CurrentUser
 from src.core.security.enums import AuthCookie

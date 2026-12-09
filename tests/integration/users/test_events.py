@@ -8,7 +8,7 @@ from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.models import User, inbox
 from src.main import container
 from tests.integration.conftest import AuthEvents, Register, profile_email, wait_for

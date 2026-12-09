@@ -3,8 +3,8 @@ import time
 
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
-from src.config import cfg
 from src.core.auth.service import AuthService
+from src.core.config import cfg
 
 
 class SigningKeys:

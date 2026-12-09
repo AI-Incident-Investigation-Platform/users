@@ -1,7 +1,7 @@
 import httpx
 
-from src.config import cfg
 from src.core.auth.exc import AuthBadResponseError, AuthUnavailableError
+from src.core.config import cfg
 
 
 class AuthClient:

@@ -8,7 +8,7 @@ from botocore.exceptions import (
     ReadTimeoutError,
 )
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.s3.exc import S3BadResponseError, S3TimeoutError, S3UnavailableError
 
 

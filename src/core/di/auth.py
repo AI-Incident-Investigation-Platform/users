@@ -3,9 +3,9 @@ from collections.abc import AsyncIterator
 import httpx
 from dishka import Provider, Scope, provide
 
-from src.config import cfg
 from src.core.auth.client import AuthClient
 from src.core.auth.service import AuthService
+from src.core.config import cfg
 
 
 class AuthProvider(Provider):

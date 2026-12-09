@@ -2,7 +2,7 @@ import logging
 from datetime import datetime
 from uuid import UUID
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.exc import IntegrityViolationError
 from src.core.db.models.user import User
 from src.core.db.uow import UnitOfWork

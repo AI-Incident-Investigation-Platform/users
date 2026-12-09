@@ -6,11 +6,11 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from src.config import cfg
 from src.core.auth.exc import AuthUnavailableError
 from src.core.cache.client import CacheClient
 from src.core.cache.exc import CacheUnavailableError
 from src.core.cache.service import CacheService
+from src.core.config import cfg
 from src.core.security.authenticator import SessionAuthenticator
 from src.core.security.exc import NotAuthenticatedError
 from src.core.security.live_sessions import LiveSessions

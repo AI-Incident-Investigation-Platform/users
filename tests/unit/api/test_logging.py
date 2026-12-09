@@ -12,7 +12,7 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
 
 from src.api.exc.handler import ApiErrorHandler
-from src.config import cfg
+from src.core.config import cfg
 from src.core.context import bind_log_identity
 from src.core.logging import StructuredJsonFormatter
 from src.core.middleware import RequestLoggingMiddleware

@@ -4,7 +4,7 @@ from aiobotocore.session import get_session
 from botocore.config import Config
 from dishka import Provider, Scope, provide
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.s3.client import S3Client
 from src.core.s3.service import S3Service
 

@@ -2,7 +2,7 @@ from uuid import UUID
 
 import jwt
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.context import bind_log_identity
 from src.core.security.dto import CurrentUser
 from src.core.security.exc import NotAuthenticatedError

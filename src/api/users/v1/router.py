@@ -15,7 +15,7 @@ from src.api.users.v1.schemas import (
     UsersLookupResponse,
     UsersPageResponse,
 )
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.dto.user import WorkingHours
 from src.core.security.dto import CurrentUser
 

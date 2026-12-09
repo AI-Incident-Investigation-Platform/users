@@ -3,9 +3,9 @@ import re
 import secrets
 from uuid import UUID
 
-from src.config import cfg
 from src.core.cache.exc import CacheUnavailableError
 from src.core.cache.service import CacheService
+from src.core.config import cfg
 from src.core.db.uow import UnitOfWork
 from src.core.errors import ErrorReport, InternalError
 

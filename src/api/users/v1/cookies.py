@@ -1,6 +1,6 @@
 from fastapi import Response
 
-from src.config import cfg
+from src.core.config import cfg
 
 
 def cache_avatar(response: Response) -> None:
