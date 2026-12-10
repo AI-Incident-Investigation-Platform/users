@@ -10,14 +10,14 @@ class AuthEventsService:
 
     def __init__(self, profiles: Profiles, uow: UnitOfWork) -> None:
         self._profiles = profiles
-        self._uow = uow
+        self.uow = uow
 
     async def apply(self, event: UserEvent) -> EventOutcome:
-        if not await self._uow.accept_message("auth.user-email", event.message):
+        if not await self.uow.accept_message("auth.user-email", event.message):
             return EventOutcome.DUPLICATE
         user, synced = await self._profiles.sync(
             event.user_id, event.email, event.message.occurred_at, event.source_version
         )
-        await self._uow.commit()
+        await self.uow.commit()
         await self._profiles.committed(user, synced)
         return EventOutcome.STALE if synced == ProfileSync.STALE else EventOutcome.APPLIED

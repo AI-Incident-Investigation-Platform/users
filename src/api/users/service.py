@@ -40,7 +40,7 @@ class UserService:
         auth: AuthService,
         s3: S3Service,
     ) -> None:
-        self._uow = uow
+        self.uow = uow
         self._usernames = usernames
         self._profiles = profiles
         self._auth = auth
@@ -50,7 +50,7 @@ class UserService:
         return UserDTO.from_orm(await self._own_profile(current_user))
 
     async def get_user(self, user_id: UUID) -> UserDTO:
-        user = await self._uow.users.get_by_id(user_id)
+        user = await self.uow.users.get_by_id(user_id)
         if user is None:
             raise UserNotFoundError({"user_id": str(user_id)})
         return UserDTO.from_orm(user)
@@ -75,12 +75,12 @@ class UserService:
         if onboarded:
             user.onboarded_at = datetime.now(UTC)
         try:
-            await self._uow.flush()
+            await self.uow.flush()
         except IntegrityViolationError as exc:
             if exc.constraint != "uq_users_username":
                 raise
             raise UsernameTakenError({"user_id": str(user.id)}) from exc
-        await self._uow.commit()
+        await self.uow.commit()
         if renamed:
             await self._usernames.remember(user.username)
         log.info(
@@ -104,14 +104,14 @@ class UserService:
         """
         image_format = AvatarImageParser.parse(data, content_type)
         user = await self._own_profile(current_user)
-        await self._uow.rollback()
+        await self.uow.rollback()
         avatar_id = uuid7()
         await self._s3.put(self._avatar_key(current_user.user_id, avatar_id), data, image_format)
         user = await self._own_profile(current_user)
         previous = user.avatar_id
         user.avatar_id = avatar_id
         user.avatar_content_type = image_format.value
-        await self._uow.commit()
+        await self.uow.commit()
         log.info(
             "Аватар загружен",
             extra={"event": "users.avatar_set", "user_id": str(user.id), "size": len(data)},
@@ -126,16 +126,16 @@ class UserService:
             return
         user.avatar_id = None
         user.avatar_content_type = None
-        await self._uow.commit()
+        await self.uow.commit()
         log.info("Аватар удалён", extra={"event": "users.avatar_deleted", "user_id": str(user.id)})
         await self._delete_object(user.id, previous)
 
     async def get_avatar(self, user_id: UUID) -> StoredObject:
-        user = await self._uow.users.get_by_id(user_id)
+        user = await self.uow.users.get_by_id(user_id)
         if user is None or user.avatar_id is None:
             raise AvatarNotFoundError({"user_id": str(user_id)})
         key = self._avatar_key(user_id, user.avatar_id)
-        await self._uow.rollback()
+        await self.uow.rollback()
         stored = await self._s3.get(key)
         if stored is None:
             raise AvatarNotFoundError({"user_id": str(user_id), "reason": "object_missing"})
@@ -146,19 +146,19 @@ class UserService:
         return not await self._usernames.is_taken(username, current_user.user_id)
 
     async def search(self, text: str, page: int, per_page: int) -> Page[UserDTO]:
-        rows, total = await self._uow.users.search(text.lower(), page, per_page)
+        rows, total = await self.uow.users.search(text.lower(), page, per_page)
         return Page.from_rows(rows, page, per_page, total, UserDTO.from_orm)
 
     async def lookup(self, user_ids: Collection[UUID]) -> tuple[UserDTO, ...]:
         """Профили по списку id; неизвестные id пропускаются."""
-        return tuple(UserDTO.from_orm(user) for user in await self._uow.users.list_by_ids(user_ids))
+        return tuple(UserDTO.from_orm(user) for user in await self.uow.users.list_by_ids(user_ids))
 
     async def _own_profile(self, current_user: CurrentUser) -> User:
         """Свой профиль под блокировкой; ещё нет — создаётся по почте из auth."""
-        user = await self._uow.users.get_for_update(current_user.user_id)
+        user = await self.uow.users.get_for_update(current_user.user_id)
         if user is not None:
             return user
-        await self._uow.rollback()
+        await self.uow.rollback()
         as_of = datetime.now(UTC)
         account = await self._auth.get_account(current_user.access_token)
         if account.user_id != current_user.user_id:
@@ -167,13 +167,13 @@ class UserService:
             )
         user, synced = await self._profiles.ensure(account.user_id, account.email, as_of)
         if synced == ProfileSync.CREATED:
-            await self._uow.commit()
+            await self.uow.commit()
             await self._profiles.committed(user, synced)
             log.info(
                 "Профиль создан по запросу раньше события регистрации",
                 extra={"event": "users.profile_created_on_demand", "user_id": str(user.id)},
             )
-            user = await self._uow.users.get_for_update(current_user.user_id)
+            user = await self.uow.users.get_for_update(current_user.user_id)
             if user is None:
                 raise InternalError(
                     {"user_id": str(current_user.user_id), "reason": "profile_missing"}

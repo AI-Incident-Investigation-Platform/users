@@ -22,7 +22,7 @@ class Profiles:
     """
 
     def __init__(self, uow: UnitOfWork, usernames: Usernames) -> None:
-        self._uow = uow
+        self.uow = uow
         self._usernames = usernames
 
     async def ensure(self, user_id: UUID, email: str, as_of: datetime) -> tuple[User, ProfileSync]:
@@ -57,13 +57,13 @@ class Profiles:
         create_only: bool,
     ) -> tuple[User, ProfileSync]:
         for _ in range(cfg.auth_events.conflict_retries):
-            user = await self._uow.users.get_for_update(user_id)
+            user = await self.uow.users.get_for_update(user_id)
             if user is not None:
                 if create_only:
                     return user, ProfileSync.STALE
                 return user, self._sync_email(user, email, as_of, source_version)
             try:
-                async with self._uow.savepoint():
+                async with self.uow.savepoint():
                     user = User(
                         id=user_id,
                         email=email,
@@ -72,8 +72,8 @@ class Profiles:
                         email_is_versioned=source_version is not None,
                         username=await self._usernames.generate(email),
                     )
-                    self._uow.users.add(user)
-                    await self._uow.flush()
+                    self.uow.users.add(user)
+                    await self.uow.flush()
             except IntegrityViolationError as exc:
                 if exc.constraint not in {"pk_users", "uq_users_username"}:
                     raise

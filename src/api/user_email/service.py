@@ -11,7 +11,7 @@ from src.core.security.exc import NotAuthenticatedError, ServiceScopeDeniedError
 class UserEmailService:
     def __init__(self, verifier: ServiceTokenVerifier, uow: UnitOfWork) -> None:
         self._verifier = verifier
-        self._uow = uow
+        self.uow = uow
 
     async def get(self, authorization: str | None, user_id: UUID) -> str:
         scope = "users.email.read"
@@ -24,7 +24,7 @@ class UserEmailService:
         if identity.service != "email":
             raise ServiceScopeDeniedError({"scope": scope})
 
-        user = await self._uow.users.get_by_id(user_id)
+        user = await self.uow.users.get_by_id(user_id)
         if user is None:
             raise UserNotFoundError
         return user.email

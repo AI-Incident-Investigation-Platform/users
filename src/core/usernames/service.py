@@ -23,13 +23,13 @@ class Usernames:
     """
 
     def __init__(self, uow: UnitOfWork, cache: CacheService) -> None:
-        self._uow = uow
+        self.uow = uow
         self._cache = cache
 
     async def is_taken(self, username: str, except_user_id: UUID | None = None) -> bool:
         if await self._filter_says_free(username):
             return False
-        return await self._uow.users.username_exists(username, except_user_id)
+        return await self.uow.users.username_exists(username, except_user_id)
 
     async def generate(self, email: str) -> str:
         """Свободный юзернейм из начала почты, при занятом — с цифрами в конце."""
@@ -79,7 +79,7 @@ class Usernames:
         try:
             await self._cache.bloom_replace(
                 self._key(),
-                self._uow.users.stream_usernames(batch_size=1000),
+                self.uow.users.stream_usernames(batch_size=1000),
                 capacity=cfg.usernames.bloom_capacity,
                 error_rate=cfg.usernames.bloom_error_rate,
             )
