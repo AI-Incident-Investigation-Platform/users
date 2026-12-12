@@ -76,6 +76,7 @@ class Auth(BaseModel):
     issuer: str = "auth"
     audience: str = "aiip"
     jwks_timeout_seconds: float = Field(default=2, gt=0)
+    http_keepalive_seconds: float = Field(default=30, gt=0)
     # неизвестный kid перечитывает JWKS не чаще раза в этот интервал: чужой токен не заваливает auth
     jwks_refresh_interval_seconds: int = Field(default=30, ge=1)
     # пропуск живой сессии ведёт auth в своём префиксе кэша
@@ -124,6 +125,7 @@ class AuthEvents(BaseModel):
 
 
 class Usernames(BaseModel):
+    rebuild_batch_size: int = Field(default=1000, ge=1)
     # фильтр Блума растёт сам; ёмкость — сколько имён он держит с заданной долей ложных «занято»
     bloom_capacity: int = Field(default=100_000, ge=1)
     bloom_error_rate: float = Field(default=0.001, gt=0, lt=1)

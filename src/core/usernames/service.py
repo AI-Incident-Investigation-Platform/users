@@ -79,7 +79,7 @@ class Usernames:
         try:
             await self._cache.bloom_replace(
                 self._key(),
-                self.uow.users.stream_usernames(batch_size=1000),
+                self.uow.users.stream_usernames(batch_size=cfg.usernames.rebuild_batch_size),
                 capacity=cfg.usernames.bloom_capacity,
                 error_rate=cfg.usernames.bloom_error_rate,
             )

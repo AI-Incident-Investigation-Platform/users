@@ -2,6 +2,7 @@
 port = 8004
 
 [auth]
+http_keepalive_seconds = 30
 jwks_url = "http://auth.apps:8001/.well-known/jwks.json"
 allowed_origins = ["http://localhost", "https://localhost"]
 
@@ -34,3 +35,6 @@ bucket = "users"
 
 [rabbitmq]
 url = "amqp://users:change-me@rabbitmq.infra:5672/aiip"
+
+[usernames]
+rebuild_batch_size = 1000

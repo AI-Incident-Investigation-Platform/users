@@ -17,6 +17,6 @@ class AuthProvider(Provider):
         # Service балансирует соединения: короткий keep-alive даёт трафик новым подам auth
         async with httpx.AsyncClient(
             timeout=cfg.auth.jwks_timeout_seconds,
-            limits=httpx.Limits(keepalive_expiry=30),
+            limits=httpx.Limits(keepalive_expiry=cfg.auth.http_keepalive_seconds),
         ) as client:
             yield client
