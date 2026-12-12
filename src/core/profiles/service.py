@@ -63,17 +63,15 @@ class Profiles:
                     return user, ProfileSync.STALE
                 return user, self._sync_email(user, email, as_of, source_version)
             try:
-                async with self.uow.savepoint():
-                    user = User(
-                        id=user_id,
-                        email=email,
-                        email_synced_at=as_of,
-                        email_source_version=source_version,
-                        email_is_versioned=source_version is not None,
-                        username=await self._usernames.generate(email),
-                    )
-                    self.uow.users.add(user)
-                    await self.uow.flush()
+                user = User(
+                    id=user_id,
+                    email=email,
+                    email_synced_at=as_of,
+                    email_source_version=source_version,
+                    email_is_versioned=source_version is not None,
+                    username=await self._usernames.generate(email),
+                )
+                await self.uow.users.insert_with_savepoint(user)
             except IntegrityViolationError as exc:
                 if exc.constraint not in {"pk_users", "uq_users_username"}:
                     raise

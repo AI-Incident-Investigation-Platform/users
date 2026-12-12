@@ -13,6 +13,11 @@ class UserRepository(BaseRepository[User]):
     async def get_for_update(self, user_id: UUID) -> User | None:
         return await self._session.scalar(select(User).where(User.id == user_id).with_for_update())
 
+    async def insert_with_savepoint(self, user: User) -> None:
+        async with self._session.begin_nested():
+            self.add(user)
+            await self._session.flush()
+
     async def list_by_ids(self, user_ids: Collection[UUID]) -> Sequence[User]:
         query = select(User).where(User.id.in_(user_ids)).order_by(User.id)
         return (await self._session.scalars(query)).all()
