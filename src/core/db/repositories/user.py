@@ -1,8 +1,10 @@
 from collections.abc import AsyncIterator, Collection, Sequence
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Select, func, or_, select
 
+from src.core.db.dto.user import UserDTO
 from src.core.db.models.user import User
 from src.core.db.repositories.base import BaseRepository
 
@@ -18,9 +20,40 @@ class UserRepository(BaseRepository[User]):
             self.add(user)
             await self._session.flush()
 
-    async def list_by_ids(self, user_ids: Collection[UUID]) -> Sequence[User]:
-        query = select(User).where(User.id.in_(user_ids)).order_by(User.id)
-        return (await self._session.scalars(query)).all()
+    @staticmethod
+    def _profiles() -> Select[Any]:
+        c = User.__table__.c
+        return select(
+            c.id,
+            c.email,
+            c.username,
+            c.display_name,
+            c.timezone,
+            c.work_starts_at,
+            c.work_ends_at,
+            c.work_days,
+            c.avatar_id,
+            c.onboarded_at,
+            c.created_at,
+        )
+
+    async def profile(self, user_id: UUID) -> UserDTO | None:
+        query = self._profiles().where(User.__table__.c.id == user_id)
+        row = (await self._session.execute(query)).one_or_none()
+        return UserDTO.from_orm(row) if row is not None else None
+
+    async def avatar_id(self, user_id: UUID) -> UUID | None:
+        c = User.__table__.c
+        return await self._session.scalar(select(c.avatar_id).where(c.id == user_id))
+
+    async def email(self, user_id: UUID) -> str | None:
+        c = User.__table__.c
+        return await self._session.scalar(select(c.email).where(c.id == user_id))
+
+    async def list_by_ids(self, user_ids: Collection[UUID]) -> tuple[UserDTO, ...]:
+        c = User.__table__.c
+        query = self._profiles().where(c.id.in_(user_ids)).order_by(c.id)
+        return tuple(UserDTO.from_orm(row) for row in await self._session.execute(query))
 
     async def username_exists(self, username: str, except_user_id: UUID | None = None) -> bool:
         query = select(User.id).where(User.username == username)

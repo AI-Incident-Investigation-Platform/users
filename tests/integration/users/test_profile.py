@@ -69,6 +69,24 @@ async def test_first_save_completes_onboarding_and_patch_is_partial(
     assert null_username.status_code == 422
 
 
+@pytest.mark.case(id="USERS-PROFILE-004")
+async def test_me_reads_committed_profile_during_edit(
+    client: AsyncClient, register: Register, db: AsyncSession
+) -> None:
+    user = await register("editor@example.com")
+    saved = await client.patch("/api/v1/users/me", json=PROFILE, headers=user.headers)
+    assert saved.status_code == 200
+    async with db.begin():
+        profile = await db.get_one(User, user.user_id, with_for_update=True)
+        profile.display_name = "Изменено"
+        await db.flush()
+        during = await client.get("/api/v1/users/me", headers=user.headers)
+        assert during.status_code == 200
+        assert during.json() == saved.json()
+    after = await client.get("/api/v1/users/me", headers=user.headers)
+    assert after.json()["display_name"] == "Изменено"
+
+
 @pytest.mark.case(id="USERS-PROFILE-003")
 async def test_own_profile_exists_before_registration_event(
     client: AsyncClient, sign_in: SignIn, auth_events: AuthEvents, db: AsyncSession

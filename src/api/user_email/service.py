@@ -24,7 +24,7 @@ class UserEmailService:
         if identity.service != "email":
             raise ServiceScopeDeniedError({"scope": scope})
 
-        user = await self.uow.users.get_by_id(user_id)
-        if user is None:
+        email = await self.uow.users.email(user_id)
+        if email is None:
             raise UserNotFoundError
-        return user.email
+        return email

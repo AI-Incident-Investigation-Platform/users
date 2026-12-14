@@ -47,13 +47,16 @@ class UserService:
         self._s3 = s3
 
     async def get_me(self, current_user: CurrentUser) -> UserDTO:
-        return UserDTO.from_orm(await self._own_profile(current_user))
+        profile = await self.uow.users.profile(current_user.user_id)
+        if profile is not None:
+            return profile
+        return UserDTO.from_orm(await self._ensure_profile(current_user))
 
     async def get_user(self, user_id: UUID) -> UserDTO:
-        user = await self.uow.users.get_by_id(user_id)
+        user = await self.uow.users.profile(user_id)
         if user is None:
             raise UserNotFoundError({"user_id": str(user_id)})
-        return UserDTO.from_orm(user)
+        return user
 
     async def update_profile(self, current_user: CurrentUser, changes: ProfileChanges) -> UserDTO:
         user = await self._own_profile(current_user)
@@ -131,10 +134,10 @@ class UserService:
         await self._delete_object(user.id, previous)
 
     async def get_avatar(self, user_id: UUID) -> StoredObject:
-        user = await self.uow.users.get_by_id(user_id)
-        if user is None or user.avatar_id is None:
+        avatar_id = await self.uow.users.avatar_id(user_id)
+        if avatar_id is None:
             raise AvatarNotFoundError({"user_id": str(user_id)})
-        key = self._avatar_key(user_id, user.avatar_id)
+        key = self._avatar_key(user_id, avatar_id)
         await self.uow.rollback()
         stored = await self._s3.get(key)
         if stored is None:
@@ -151,13 +154,16 @@ class UserService:
 
     async def lookup(self, user_ids: Collection[UUID]) -> tuple[UserDTO, ...]:
         """Профили по списку id; неизвестные id пропускаются."""
-        return tuple(UserDTO.from_orm(user) for user in await self.uow.users.list_by_ids(user_ids))
+        return await self.uow.users.list_by_ids(user_ids)
 
     async def _own_profile(self, current_user: CurrentUser) -> User:
         """Свой профиль под блокировкой; ещё нет — создаётся по почте из auth."""
         user = await self.uow.users.get_for_update(current_user.user_id)
         if user is not None:
             return user
+        return await self._ensure_profile(current_user)
+
+    async def _ensure_profile(self, current_user: CurrentUser) -> User:
         await self.uow.rollback()
         as_of = datetime.now(UTC)
         account = await self._auth.get_account(current_user.access_token)
@@ -173,11 +179,12 @@ class UserService:
                 "Профиль создан по запросу раньше события регистрации",
                 extra={"event": "users.profile_created_on_demand", "user_id": str(user.id)},
             )
-            user = await self.uow.users.get_for_update(current_user.user_id)
-            if user is None:
+            locked = await self.uow.users.get_for_update(current_user.user_id)
+            if locked is None:
                 raise InternalError(
                     {"user_id": str(current_user.user_id), "reason": "profile_missing"}
                 )
+            return locked
         return user
 
     async def _delete_object(self, user_id: UUID, avatar_id: UUID | None) -> None:

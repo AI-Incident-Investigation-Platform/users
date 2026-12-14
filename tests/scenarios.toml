@@ -215,6 +215,12 @@ layer = "integration"
 domain = "users"
 
 [[scenario]]
+id = "USERS-PROFILE-004"
+title = "Во время редактирования GET /me возвращает последнюю сохранённую версию, после commit — новую"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
 id = "USERS-PROFILE-003"
 title = "Свой профиль есть сразу после регистрации: до события он создаётся по почте из auth, позднее событие не создаёт дубль"
 layer = "integration"
