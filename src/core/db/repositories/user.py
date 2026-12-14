@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator, Collection, Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, select, text
 
 from src.core.db.dto.user import UserDTO
 from src.core.db.models.user import User
@@ -61,25 +61,43 @@ class UserRepository(BaseRepository[User]):
             query = query.where(User.id != except_user_id)
         return await self._session.scalar(query.limit(1)) is not None
 
-    async def search(self, text: str, page: int, per_page: int) -> tuple[Sequence[User], int]:
-        """Юзернейм или почта начинаются с `text`, либо имя его содержит; порядок — id."""
-        escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        filters = [
-            or_(
-                User.username.like(f"{escaped}%"),
-                User.email.like(f"{escaped}%"),
-                func.lower(User.display_name).like(f"%{escaped}%"),
+    async def search(self, term: str, page: int, per_page: int) -> tuple[tuple[UserDTO, ...], int]:
+        """Юзернейм или почта начинаются с `term`, либо имя его содержит; порядок — id."""
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        # После коротких запросов общий план может сканировать всю таблицу даже
+        # для редкого префикса. Настройка действует до конца транзакции поиска.
+        await self._session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
+        # Неполная страница даёт точный total, кроме пустой страницы за последней.
+        query = text("""
+            WITH matches AS NOT MATERIALIZED (
+                SELECT id, email, username, display_name, timezone,
+                       work_starts_at, work_ends_at, work_days, avatar_id, onboarded_at, created_at
+                FROM users
+                WHERE username LIKE :prefix OR email LIKE :prefix OR lower(display_name) LIKE :part
+            ), items AS (
+                SELECT * FROM matches ORDER BY id LIMIT :size OFFSET :skip
+            ), totals AS (
+                SELECT CASE
+                    WHEN count(*) = :size OR (count(*) = 0 AND :skip > 0)
+                    THEN (SELECT count(*) FROM matches)
+                    ELSE count(*) + :skip
+                END AS total
+                FROM items
             )
-        ]
-        total = await self._session.scalar(select(func.count(User.id)).where(*filters))
-        query = (
-            select(User)
-            .where(*filters)
-            .order_by(User.id)
-            .offset((page - 1) * per_page)
-            .limit(per_page)
+            SELECT items.*, totals.total
+            FROM totals LEFT JOIN items ON true ORDER BY items.id
+        """)
+        result = await self._session.execute(
+            query,
+            {
+                "prefix": f"{escaped}%",
+                "part": f"%{escaped}%",
+                "size": per_page,
+                "skip": (page - 1) * per_page,
+            },
         )
-        return (await self._session.scalars(query)).all(), total or 0
+        rows = result.all()
+        return tuple(UserDTO.from_orm(row) for row in rows if row.id is not None), rows[0].total
 
     async def stream_usernames(self, batch_size: int) -> AsyncIterator[Sequence[str]]:
         result = await self._session.stream_scalars(

@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, Index, SmallInteger, String, false, func
+from sqlalchemy import BigInteger, CheckConstraint, Index, SmallInteger, String, false, func, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,6 +27,11 @@ class User(Base):
         ),
         # поиск по началу почты и юзернейма: LIKE 'q%' идёт по индексу при любой collation
         Index("ix_users_email_pattern", "email", postgresql_ops={"email": "varchar_pattern_ops"}),
+        Index(
+            "ix_users_display_trgm",
+            text("lower(display_name) gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
         Index(
             "ix_users_username_pattern",
             "username",

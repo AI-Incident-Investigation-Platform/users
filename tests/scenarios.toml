@@ -215,6 +215,18 @@ layer = "integration"
 domain = "users"
 
 [[scenario]]
+id = "USERS-SEARCH-004"
+title = "После коротких запросов поиск учитывает префикс при планировании и не меняет режим за пределами транзакции"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-SEARCH-003"
+title = "Поиск сохраняет итог на полной, неполной и пустой странице и буквально ищет спецсимволы LIKE"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
 id = "USERS-PROFILE-004"
 title = "Во время редактирования GET /me возвращает последнюю сохранённую версию, после commit — новую"
 layer = "integration"

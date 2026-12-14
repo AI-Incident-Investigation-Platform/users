@@ -10,7 +10,7 @@ from src.core.auth.service import AuthService
 from src.core.db.dto.user import UserDTO
 from src.core.db.exc import IntegrityViolationError
 from src.core.db.models.user import User
-from src.core.db.pagination import Page
+from src.core.db.pagination import Page, calc_pages
 from src.core.db.uow import UnitOfWork
 from src.core.errors import ErrorReport, IntegrationError, InternalError
 from src.core.profiles.enums import ProfileSync
@@ -149,8 +149,8 @@ class UserService:
         return not await self._usernames.is_taken(username, current_user.user_id)
 
     async def search(self, text: str, page: int, per_page: int) -> Page[UserDTO]:
-        rows, total = await self.uow.users.search(text.lower(), page, per_page)
-        return Page.from_rows(rows, page, per_page, total, UserDTO.from_orm)
+        items, total = await self.uow.users.search(text.lower(), page, per_page)
+        return Page(items, page, per_page, total, calc_pages(total, per_page))
 
     async def lookup(self, user_ids: Collection[UUID]) -> tuple[UserDTO, ...]:
         """Профили по списку id; неизвестные id пропускаются."""
