@@ -78,7 +78,7 @@ ps:
 build:
 	@set -euo pipefail; \
 	TAG=aiip-users:$$(date +%Y%m%d%H%M%S); \
-	$(BUILD) docker build -q --build-arg SERVICE_VERSION=$${TAG##*:} -t $$TAG . >/dev/null; \
+	$(BUILD) docker build -q -t $$TAG . >/dev/null; \
 	k3d image import $$TAG -c $(CLUSTER); \
 	echo $$TAG > $(TAG_FILE); \
 	echo "собран $$TAG"
