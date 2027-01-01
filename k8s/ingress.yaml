@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: users
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: apps-users-ratelimit@kubernetescrd,apps-users-body-limit@kubernetescrd
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /api/v1/users
+            pathType: Prefix
+            backend:
+              service:
+                name: users
+                port:
+                  name: http

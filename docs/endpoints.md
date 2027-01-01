@@ -26,15 +26,15 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | `PATCH /api/v1/users/me` | браузер | `{username?, display_name?, timezone?, working_hours?}` | `200` `User`; первое сохранение ставит `onboarded_at` |
 | `PUT /api/v1/users/me/avatar` | браузер | тело — картинка, `Content-Type` — её тип | `200` `User` с новым `avatar_url` |
 | `DELETE /api/v1/users/me/avatar` | браузер | — | `204`; повтор — тоже `204` |
-| `GET /api/v1/users/{user_id}/avatar` | браузер | `v` — версия из `avatar_url` | `200` картинка, `Cache-Control: private, max-age=2592000, immutable` |
+| `GET /api/v1/users/{user_id}/avatar` | браузер | совместимость: `v` — UUID версии | `200` картинка, с `v` — private immutable, без — no-store; прежний UUID — `404` |
 | `GET /api/v1/users/username-availability` | браузер | `username` | `200` `{username, available}`; своё имя — свободно |
 | `GET /api/v1/users` | браузер | `q` (1–100), `page`, `per_page` (1–50, 20) | `200` `{items: [User], page, per_page, total, pages}` |
 | `GET /api/v1/users/lookup` | браузер, `projects` | `ids` (повторяется, 1–100) | `200` `{items: [User]}`; неизвестные id пропущены |
 | `GET /api/v1/users/{user_id}` | браузер | — | `200` `User` |
 
 - `User` — `{id, username, display_name, email, timezone, working_hours,
-  avatar_url, onboarded_at, created_at}`. `avatar_url` — путь картинки с
-  версией (`/api/v1/users/{id}/avatar?v=…`) или `null`: тогда фронтенд
+  avatar_url, onboarded_at, created_at}`. `avatar_url` — публичная ссылка S3
+  (`{public_endpoint}/{bucket}/avatars/{id}/{avatar_id}`) или `null`: тогда фронтенд
   рисует инициалы.
 - Аватар — PNG, JPEG или WebP до `avatars.max_bytes` (1 МиБ); формат
   проверяется по содержимому и должен совпадать с `Content-Type`. Обрезает

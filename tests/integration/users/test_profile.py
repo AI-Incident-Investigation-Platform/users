@@ -1,11 +1,22 @@
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
 import pytest
+from aiip_kit.messaging.message import MessageV1
 from httpx import AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.auth.client import AuthClient
 from src.core.db.models import User
+from src.core.db.repositories.user import UserRepository
 from src.main import container
+from src.worker.auth_events.enums import EventOutcome
+from src.worker.auth_events.schemas import parse_user_event
+from src.worker.auth_events.service import AuthEventsService
 from tests.integration.conftest import (
     AuthEvents,
     Register,
@@ -21,6 +32,47 @@ PROFILE = {
     "timezone": "Europe/Moscow",
     "working_hours": {"starts_at": "10:00", "ends_at": "19:00", "days": [5, 1, 2, 3, 4]},
 }
+
+
+@pytest.mark.case(id="USERS-PROFILE-006")
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("id", 17),
+        ("email", None),
+        ("email", "bad"),
+        ("email", "a" * 250 + "@x.org"),
+        ("email", "p\ud800@example.com"),
+    ],
+)
+async def test_invalid_account_does_not_create_profile(
+    client: AsyncClient,
+    sign_in: SignIn,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    value: object,
+) -> None:
+    user = await sign_in()
+    uid = str(user.user_id)
+    ACCOUNTS[uid] = "person@example.com"
+    payload: dict[str, object] = {"id": uid, "email": ACCOUNTS[uid]}
+    payload[field] = value
+
+    async def malformed(access_token: str) -> bytes:
+        return json.dumps(payload).encode()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(await container.get(AuthClient), "get_me", malformed)
+        failed = await client.get("/api/v1/users/me", headers=user.headers)
+    assert failed.status_code == 502
+    assert failed.json()["error"]["code"] == "auth.bad_response"
+    assert await db.scalar(select(User.id)) is None
+
+    recovered = await client.get("/api/v1/users/me", headers=user.headers)
+    assert recovered.status_code == 200
+    assert recovered.json()["email"] == ACCOUNTS[uid]
+    assert (await db.scalars(select(User.email))).one() == ACCOUNTS[uid]
 
 
 @pytest.mark.case(id="USERS-PROFILE-001")
@@ -157,7 +209,6 @@ async def test_username_is_unique_and_availability_is_exact(
     )
     await cache.delete("users:usernames:bloom")
     after_loss = await client.get(url, params={"username": "rasul"}, headers=yuri.headers)
-    rebuilt = await cache.execute_command("BF.EXISTS", "users:usernames:bloom", "rasul")
 
     assert taken.json() == {"username": "yuri", "available": False}
     assert own.json()["available"] is True
@@ -166,4 +217,54 @@ async def test_username_is_unique_and_availability_is_exact(
     assert conflict.json()["error"]["code"] == "user.username_taken"
     assert renamed.status_code == 200
     assert after_loss.json()["available"] is False
-    assert rebuilt == 1
+    assert not await cache.exists("users:usernames:bloom")
+
+
+@pytest.mark.case(id="USERS-PROFILE-005")
+@pytest.mark.parametrize("event_first", [False, True])
+async def test_profile_creation_race(
+    client: AsyncClient,
+    sign_in: SignIn,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    event_first: bool,
+) -> None:
+    user = await sign_in()
+    ACCOUNTS[str(user.user_id)] = "old@example.com"
+    message = MessageV1.event(
+        "user.email_changed",
+        "auth",
+        {"user_id": str(user.user_id), "email": "new@example.com", "source_version": 2},
+        occurred_at=datetime.now(UTC) + timedelta(minutes=1),
+    )
+    event = parse_user_event(message.model_dump_json().encode())
+    get = UserRepository.get_for_update
+    missed = [asyncio.Event(), asyncio.Event()]
+    resume = [asyncio.Event(), asyncio.Event()]
+
+    async def pause(repo: UserRepository, user_id: UUID) -> User | None:
+        row = await get(repo, user_id)
+        if row is None and not missed[1].is_set():
+            index = int(missed[0].is_set())
+            missed[index].set()
+            await resume[index].wait()
+        return row
+
+    monkeypatch.setattr(UserRepository, "get_for_update", pause)
+    async with container() as request, asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        service = await request.get(AuthEventsService)
+        read = tasks.create_task(client.get("/api/v1/users/me", headers=user.headers))
+        await missed[0].wait()
+        apply = tasks.create_task(service.apply(event))
+        await missed[1].wait()
+        resume[int(event_first)].set()
+        if event_first:
+            await apply
+        else:
+            await read
+        resume[int(not event_first)].set()
+    assert read.result().status_code == 200
+    assert apply.result() == EventOutcome.APPLIED
+    assert (await db.scalars(select(User.email))).all() == ["new@example.com"]
+    async with container() as retry:
+        assert await (await retry.get(AuthEventsService)).apply(event) == EventOutcome.DUPLICATE

@@ -42,6 +42,15 @@ class S3Client:
             raise S3UnavailableError({"key": key}) from exc
         return data, str(response.get("ContentType", "application/octet-stream"))
 
+    async def list_page(self, prefix: str, after: str) -> list[str]:
+        page = await self._call(
+            self._client.list_objects_v2(
+                Bucket=cfg.s3.bucket, Prefix=prefix, StartAfter=after, MaxKeys=256
+            ),
+            prefix,
+        )
+        return [item["Key"] for item in page.get("Contents", [])]
+
     async def delete_object(self, key: str) -> None:
         await self._call(self._client.delete_object(Bucket=cfg.s3.bucket, Key=key), key)
 

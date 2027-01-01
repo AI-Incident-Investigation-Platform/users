@@ -3,12 +3,21 @@ from collections.abc import AsyncIterator
 from dishka import Provider, Scope, provide
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from src.core.db.avatar_guard import AvatarGuard
 from src.core.db.db import engine, session_maker
 from src.core.db.uow import UnitOfWork
 
 
 class DbProvider(Provider):
     uow = provide(UnitOfWork, scope=Scope.REQUEST)
+
+    @provide(scope=Scope.APP)
+    async def avatar_guard(self) -> AsyncIterator[AvatarGuard]:
+        guard = AvatarGuard()
+        try:
+            yield guard
+        finally:
+            guard.close()
 
     @provide(scope=Scope.APP)
     def get_engine(self) -> AsyncEngine:

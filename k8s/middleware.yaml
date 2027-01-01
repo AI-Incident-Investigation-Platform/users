@@ -1,0 +1,18 @@
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: users-ratelimit
+spec:
+  rateLimit:
+    average: 50
+    burst: 100
+    period: 1s
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: users-body-limit
+spec:
+  # аватар до 1 МиБ; тело больше gateway обрывает, не донося до сервиса
+  buffering:
+    maxRequestBodyBytes: 2097152

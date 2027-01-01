@@ -56,28 +56,45 @@ class Profiles:
         *,
         create_only: bool,
     ) -> tuple[User, ProfileSync]:
-        for _ in range(cfg.auth_events.conflict_retries):
+        conflicts: set[str] = set()
+        for attempt in range(cfg.auth_events.conflict_retries):
             user = await self.uow.users.get_for_update(user_id)
             if user is not None:
-                if create_only:
-                    return user, ProfileSync.STALE
-                return user, self._sync_email(user, email, as_of, source_version)
-            try:
-                user = User(
-                    id=user_id,
-                    email=email,
-                    email_synced_at=as_of,
-                    email_source_version=source_version,
-                    email_is_versioned=source_version is not None,
-                    username=await self._usernames.generate(email),
+                break
+            base = self._usernames.base_from_email(email)
+            profile = User(
+                id=user_id,
+                email=email,
+                email_synced_at=as_of,
+                email_source_version=source_version,
+                email_is_versioned=source_version is not None,
+            )
+            if conflicts and attempt == cfg.auth_events.conflict_retries - 1:
+                inserted = await self.uow.users.insert_available(
+                    profile,
+                    base,
+                    self._usernames.candidates(base, conflicts),
                 )
-                await self.uow.users.insert_with_savepoint(user)
+                if inserted is not None:
+                    return inserted, ProfileSync.CREATED
+                user = await self.uow.users.get_for_update(user_id)
+                break
+            username = await self._usernames.generate(base, conflicts)
+            profile.username = username
+            try:
+                await self.uow.users.insert_with_savepoint(profile)
             except IntegrityViolationError as exc:
-                if exc.constraint not in {"pk_users", "uq_users_username"}:
+                if exc.constraint == "uq_users_username":
+                    conflicts.add(username)
+                elif exc.constraint != "pk_users":
                     raise
                 continue
-            return user, ProfileSync.CREATED
-        raise InternalError({"user_id": str(user_id), "reason": "conflict_retries"})
+            return profile, ProfileSync.CREATED
+        if user is None:
+            raise InternalError({"user_id": str(user_id), "reason": "conflict_retries"})
+        if create_only:
+            return user, ProfileSync.STALE
+        return user, self._sync_email(user, email, as_of, source_version)
 
     @staticmethod
     def _sync_email(
