@@ -54,7 +54,14 @@ class AuthEventsConsumer:
 
     async def handle(self, message: AbstractIncomingMessage) -> None:
         headers = message.headers or {}
-        attempt = int(str(headers.get(ATTEMPT_HEADER, 1)))
+        try:
+            attempt = int(str(headers.get(ATTEMPT_HEADER, 1)))
+        except ValueError:
+            attempt = 0
+        if not 1 <= attempt <= cfg.auth_events.max_attempts:
+            await message.reject(requeue=False)
+            self._record(EventOutcome.DEAD, "unknown", 0, message.message_id)
+            return
         token = context.attach(propagate.extract({k: str(v) for k, v in headers.items()}))
         try:
             with self._tracer.start_as_current_span("auth_events.apply"):

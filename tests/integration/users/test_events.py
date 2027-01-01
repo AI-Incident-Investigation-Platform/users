@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
@@ -10,7 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import cfg
 from src.core.db.models import User, inbox
+from src.core.rabbitmq.connection import RabbitmqConnection
 from src.main import container
+from src.worker.auth_events.consumer import AuthEventsConsumer
+from src.worker.auth_events.metrics import AUTH_EVENTS
 from tests.integration.conftest import AuthEvents, Register, profile_email, wait_for
 
 
@@ -132,3 +136,61 @@ async def test_version_and_inbox_protect_profile(auth_events: AuthEvents, db: As
 
     await wait_for(both_recorded)
     assert await profile_email(user_id) == "new@example.com"
+
+
+@pytest.mark.case(id="USERS-EVENT-005")
+async def test_bad_attempt_releases_prefetch(db: AsyncSession) -> None:
+    consumer = AuthEventsConsumer(container, await container.get(RabbitmqConnection))
+    limit = cfg.auth_events.max_attempts
+    invalid: list[aio_pika.abc.FieldValue] = [0, -1, limit + 1, "bad", True, None, [], {}, "1.5"]
+    attempts = invalid + ["bad"] * cfg.auth_events.prefetch + [1, str(limit)]
+    processed: list[bool] = []
+    done = asyncio.Event()
+    dead_counter = AUTH_EVENTS.labels("unknown", "dead")
+    before = list(dead_counter.collect())[0].samples[0].value
+
+    async def consume(message: aio_pika.abc.AbstractIncomingMessage) -> None:
+        try:
+            await consumer.handle(message)
+        except ValueError:
+            processed.append(False)
+        else:
+            processed.append(message.processed)
+        if len(processed) == len(attempts) or processed.count(False) == cfg.auth_events.prefetch:
+            done.set()
+
+    async with await aio_pika.connect(cfg.rabbitmq.url) as connection:
+        channel = await connection.channel()
+        await channel.set_qos(prefetch_count=cfg.auth_events.prefetch)
+        name = f"test.attempts.{uuid7()}"
+        dead = await channel.declare_queue(f"{name}.dead", durable=True)
+        queue = await channel.declare_queue(
+            name,
+            durable=True,
+            arguments={"x-dead-letter-exchange": "", "x-dead-letter-routing-key": dead.name},
+        )
+        for index, attempt in enumerate(attempts):
+            event = MessageV1.event(
+                "user.registered",
+                "auth",
+                {"user_id": str(uuid7()), "email": f"case{index}@example.com", "source_version": 1},
+            )
+            await channel.default_exchange.publish(
+                aio_pika.Message(event.model_dump_json().encode(), headers={"x-attempt": attempt}),
+                routing_key=queue.name,
+            )
+        await queue.consume(consume)
+        await asyncio.wait_for(done.wait(), timeout=10)
+        await channel.close()
+    async with await aio_pika.connect(cfg.rabbitmq.url) as reconnected:
+        reopened = await reconnected.channel()
+        pending = await reopened.declare_queue(queue.name, passive=True)
+        rejected = await reopened.declare_queue(dead.name, passive=True)
+        assert (
+            processed.count(False),
+            pending.declaration_result.message_count,
+            rejected.declaration_result.message_count,
+            await db.scalar(select(func.count()).select_from(inbox)),
+            await db.scalar(select(func.count()).select_from(User)),
+        ) == (0, 0, len(attempts) - 2, 2, 2)
+        assert list(dead_counter.collect())[0].samples[0].value - before == len(attempts) - 2
