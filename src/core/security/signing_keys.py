@@ -3,6 +3,7 @@ import time
 
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
+from src.core.auth.exc import AuthBadResponseError, AuthUnavailableError
 from src.core.auth.service import AuthService
 from src.core.config import cfg
 
@@ -19,16 +20,28 @@ class SigningKeys:
         self._auth = auth
         self._keys: dict[str, RSAPublicKey] = {}
         self._refreshed_at: float | None = None
+        self._refresh_error: type[AuthUnavailableError | AuthBadResponseError] | None = None
         self._refreshing = asyncio.Lock()
 
     async def get(self, kid: str) -> RSAPublicKey | None:
         if (key := self._keys.get(kid)) is not None:
             return key
         async with self._refreshing:
-            if kid not in self._keys and self._refresh_allowed():
+            if (key := self._keys.get(kid)) is not None:
+                return key
+            if self._refresh_allowed():
                 self._refreshed_at = time.monotonic()
-                self._keys = await self._auth.fetch_signing_keys()
-        return self._keys.get(kid)
+                # Отмена запроса тоже оставляет нас без подтверждённого ответа JWKS.
+                self._refresh_error = AuthUnavailableError
+                try:
+                    self._keys = await self._auth.fetch_signing_keys()
+                except AuthBadResponseError:
+                    self._refresh_error = AuthBadResponseError
+                    raise
+                self._refresh_error = None
+            elif self._refresh_error is not None:
+                raise self._refresh_error({"reason": "jwks_refresh_failed"})
+            return self._keys.get(kid)
 
     def _refresh_allowed(self) -> bool:
         return (
