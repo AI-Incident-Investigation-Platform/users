@@ -79,17 +79,10 @@ class CacheService:
             raise CacheUnavailableError from exc
         return int(count), int(ttl)
 
-    async def try_lock(self, key: str, ttl_seconds: int) -> bool:
-        """Ставит ключ-замок, если его нет; True — замок взял этот вызов."""
-        try:
-            return bool(await self._client.connection().set(key, 1, nx=True, ex=ttl_seconds))
-        except RedisError as exc:
-            raise CacheUnavailableError from exc
-
     async def bloom_check(self, key: str, item: str) -> bool | None:
         """Может ли элемент быть в фильтре Блума; None — фильтра нет.
 
-        False точен, True — «возможно»: ответ уточняет источник правды.
+        Отрицание относится только к опубликованному снимку.
         """
         try:
             async with self._client.connection().pipeline(transaction=False) as pipeline:
@@ -123,24 +116,64 @@ class CacheService:
         batches: AsyncIterable[Sequence[str]],
         capacity: int,
         error_rate: float,
-    ) -> None:
-        """Собирает фильтр во временном ключе и подменяет им `key` одной командой."""
+        lock_seconds: int,
+    ) -> bool:
+        """Публикует снимок, только пока сборщик владеет замком."""
+        lock = f"{key}:lock"
         building = f"{key}:building:{uuid4().hex}"
         connection = self._client.connection()
         try:
-            await connection.execute_command("BF.RESERVE", building, error_rate, capacity)
-            # недостроенный фильтр упавшего процесса не остаётся в кэше навсегда
-            await connection.expire(building, 600)
-            async for batch in batches:
-                if batch:
-                    await connection.execute_command("BF.MADD", building, *batch)
-            await connection.rename(building, key)
-            await connection.persist(key)
+            if not await connection.set(lock, building, nx=True, ex=lock_seconds):
+                return False
+            try:
+                # Отмена между созданием и EXPIRE оставила бы бесхозный фильтр.
+                await connection.eval(
+                    "redis.call('BF.RESERVE', KEYS[1], ARGV[1], ARGV[2]) "
+                    "return redis.call('EXPIRE', KEYS[1], 600)",
+                    1,
+                    building,
+                    error_rate,
+                    capacity,
+                )
+                async for batch in batches:
+                    # BF.MADD воссоздаёт вытесненный ключ без TTL и без прежних имён.
+                    # Ограничиваем число аргументов unpack независимо от размера пакета БД.
+                    for start in range(0, len(batch), 1000):
+                        if not await connection.eval(
+                            "if redis.call('GET', KEYS[1]) ~= KEYS[2] "
+                            "or redis.call('EXISTS', KEYS[2]) == 0 then return 0 end "
+                            "redis.call('BF.MADD', KEYS[2], unpack(ARGV)) return 1",
+                            2,
+                            lock,
+                            building,
+                            *batch[start : start + 1000],
+                        ):
+                            return False
+                return bool(
+                    await connection.eval(
+                        "if redis.call('GET', KEYS[1]) ~= KEYS[2] then return 0 end "
+                        "redis.call('RENAME', KEYS[2], KEYS[3]) "
+                        "redis.call('PERSIST', KEYS[3]) return 1",
+                        3,
+                        lock,
+                        building,
+                        key,
+                    )
+                )
+            finally:
+                await connection.eval(
+                    "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+                    "return redis.call('DEL', KEYS[1]) end return 0",
+                    1,
+                    lock,
+                    building,
+                )
         except RedisError as exc:
             raise CacheUnavailableError from exc
 
     async def ping(self) -> None:
         try:
-            await self._client.connection().ping()
+            if not await self._client.connection().ping():
+                raise CacheUnavailableError
         except RedisError as exc:
             raise CacheUnavailableError from exc

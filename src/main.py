@@ -30,12 +30,13 @@ from src.core.di import (
     UsersProvider,
 )
 from src.core.logging import setup_logging
-from src.core.metrics import MetricsMiddleware
+from src.core.metrics import MeasuredFastAPI
 from src.core.middleware import RequestLoggingMiddleware
 from src.core.rabbitmq.connection import RabbitmqConnection
 from src.core.security.origin import OriginMiddleware
 from src.core.tracing import setup_tracing, shutdown_tracing
 from src.worker.auth_events.consumer import AuthEventsConsumer
+from src.worker.avatars import run_avatar_cleanup
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +72,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         gc.collect()
         gc.freeze()
         log.info("Сервис готов принимать запросы", extra={"event": "service.started"})
-        yield
+        avatars = asyncio.create_task(run_avatar_cleanup(container))
+        try:
+            yield
+        finally:
+            avatars.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await avatars
     finally:
         log.info("Сервис останавливается", extra={"event": "service.stopping"})
         consumer.cancel()
@@ -82,14 +89,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.info("Сервис остановлен", extra={"event": "service.stopped"})
 
 
-app = FastAPI(title="AIIP users", version=cfg.service.version, lifespan=lifespan)
+app = MeasuredFastAPI(title="AIIP users", version=cfg.service.version, lifespan=lifespan)
 
 setup_fastapi_dishka(app=app, container=container)
 
 app.add_middleware(OriginMiddleware, reject=ApiErrorHandler.handle_app_error)
 app.add_middleware(AdmissionMiddleware, reject=ApiErrorHandler.handle_app_error)
 app.add_middleware(RequestLoggingMiddleware)
-app.add_middleware(MetricsMiddleware)
 
 app.include_router(router)
 app.include_router(internal_router)

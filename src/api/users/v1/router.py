@@ -122,9 +122,15 @@ async def get_user(
 
 @router.get("/{user_id}/avatar", response_class=Response)
 async def get_avatar(
-    user_id: UUID, service: FromDishka[UserService], current_user: FromDishka[CurrentUser]
+    user_id: UUID,
+    service: FromDishka[UserService],
+    current_user: FromDishka[CurrentUser],
+    v: UUID | None = None,
 ) -> Response:
-    avatar = await service.get_avatar(user_id)
+    avatar = await service.get_avatar(user_id, v)
     response = Response(content=avatar.data, media_type=avatar.content_type)
-    cache_avatar(response)
+    if v is not None:
+        cache_avatar(response)
+    else:
+        response.headers["Cache-Control"] = "private, no-store"
     return response

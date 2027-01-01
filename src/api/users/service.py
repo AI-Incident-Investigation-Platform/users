@@ -7,12 +7,13 @@ from src.api.exc.users import AvatarNotFoundError, UsernameTakenError, UserNotFo
 from src.api.users.dto import ProfileChanges
 from src.api.users.parser import AvatarImageParser
 from src.core.auth.service import AuthService
+from src.core.db.avatar_guard import AvatarGuard
 from src.core.db.dto.user import UserDTO
 from src.core.db.exc import IntegrityViolationError
 from src.core.db.models.user import User
 from src.core.db.pagination import Page, calc_pages
 from src.core.db.uow import UnitOfWork
-from src.core.errors import ErrorReport, IntegrationError, InternalError
+from src.core.errors import ErrorReport, IntegrationError, InternalError, PersistenceError
 from src.core.profiles.enums import ProfileSync
 from src.core.profiles.service import Profiles
 from src.core.s3.dto import StoredObject
@@ -39,12 +40,14 @@ class UserService:
         profiles: Profiles,
         auth: AuthService,
         s3: S3Service,
+        guard: AvatarGuard,
     ) -> None:
         self.uow = uow
         self._usernames = usernames
         self._profiles = profiles
         self._auth = auth
         self._s3 = s3
+        self._guard = guard
 
     async def get_me(self, current_user: CurrentUser) -> UserDTO:
         profile = await self.uow.users.profile(current_user.user_id)
@@ -61,8 +64,21 @@ class UserService:
     async def update_profile(self, current_user: CurrentUser, changes: ProfileChanges) -> UserDTO:
         user = await self._own_profile(current_user)
         renamed = changes.username is not None and changes.username != user.username
-        if renamed and await self._usernames.is_taken(changes.username or "", user.id):
-            raise UsernameTakenError({"user_id": str(user.id)})
+        if changes.username is not None and renamed:
+            contains = await self._usernames.may_contain(changes.username)
+            if contains is None:
+                # Изменений ещё нет. Отпускаем строку на время сканирования и
+                # заново читаем профиль: параллельный PATCH мог уже сменить имя.
+                await self.uow.rollback()
+                await self._usernames.rebuild()
+                user = await self._own_profile(current_user)
+                renamed = changes.username != user.username
+            if (
+                renamed
+                and contains is not False
+                and not await self._usernames.is_available(changes.username, user.id)
+            ):
+                raise UsernameTakenError({"user_id": str(user.id)})
         if changes.username is not None:
             user.username = changes.username
         if changes.timezone is not None:
@@ -82,7 +98,7 @@ class UserService:
         except IntegrityViolationError as exc:
             if exc.constraint != "uq_users_username":
                 raise
-            raise UsernameTakenError({"user_id": str(user.id)}) from exc
+            raise UsernameTakenError({"user_id": str(current_user.user_id)}) from exc
         await self.uow.commit()
         if renamed:
             await self._usernames.remember(user.username)
@@ -106,21 +122,37 @@ class UserService:
         показывает старую картинку.
         """
         image_format = AvatarImageParser.parse(data, content_type)
-        user = await self._own_profile(current_user)
+        if not await self.uow.users.exists(current_user.user_id):
+            await self._ensure_profile(current_user)
         await self.uow.rollback()
         avatar_id = uuid7()
-        await self._s3.put(self._avatar_key(current_user.user_id, avatar_id), data, image_format)
-        user = await self._own_profile(current_user)
-        previous = user.avatar_id
-        user.avatar_id = avatar_id
-        user.avatar_content_type = image_format.value
-        await self.uow.commit()
+        async with self._guard.hold(avatar_id):
+            self.uow.avatars.reserve(current_user.user_id, avatar_id)
+            await self.uow.commit()
+            await self._s3.put(
+                self._avatar_key(current_user.user_id, avatar_id), data, image_format
+            )
+            try:
+                user = await self._own_profile(current_user)
+                previous = user.avatar_id
+                user.avatar_id = avatar_id
+                user.avatar_content_type = image_format.value
+                await self.uow.avatars.publish(avatar_id)
+                await self.uow.avatars.retire(current_user.user_id, previous)
+                await self.uow.flush()
+            except PersistenceError:
+                await self.uow.rollback()
+                await self._delete_object(current_user.user_id, avatar_id)
+                raise
+            # После отправки COMMIT потеря ответа не исключает публикацию нового ключа.
+            await self.uow.commit()
         log.info(
             "Аватар загружен",
             extra={"event": "users.avatar_set", "user_id": str(user.id), "size": len(data)},
         )
+        result = UserDTO.from_orm(user)
         await self._delete_object(user.id, previous)
-        return UserDTO.from_orm(user)
+        return result
 
     async def delete_avatar(self, current_user: CurrentUser) -> None:
         user = await self._own_profile(current_user)
@@ -129,13 +161,14 @@ class UserService:
             return
         user.avatar_id = None
         user.avatar_content_type = None
+        await self.uow.avatars.retire(current_user.user_id, previous)
         await self.uow.commit()
         log.info("Аватар удалён", extra={"event": "users.avatar_deleted", "user_id": str(user.id)})
         await self._delete_object(user.id, previous)
 
-    async def get_avatar(self, user_id: UUID) -> StoredObject:
+    async def get_avatar(self, user_id: UUID, version: UUID | None) -> StoredObject:
         avatar_id = await self.uow.users.avatar_id(user_id)
-        if avatar_id is None:
+        if avatar_id is None or (version is not None and version != avatar_id):
             raise AvatarNotFoundError({"user_id": str(user_id)})
         key = self._avatar_key(user_id, avatar_id)
         await self.uow.rollback()
@@ -146,7 +179,7 @@ class UserService:
 
     async def is_username_available(self, current_user: CurrentUser, username: str) -> bool:
         """Свободен ли юзернейм; своё текущее имя считается свободным."""
-        return not await self._usernames.is_taken(username, current_user.user_id)
+        return await self._usernames.is_available(username, current_user.user_id)
 
     async def search(self, text: str, page: int, per_page: int) -> Page[UserDTO]:
         items, total = await self.uow.users.search(text.lower(), page, per_page)
@@ -188,14 +221,16 @@ class UserService:
         return user
 
     async def _delete_object(self, user_id: UUID, avatar_id: UUID | None) -> None:
-        """Удаляет прежний объект аватара; сбой оставляет мусор в бакете, но не ломает запрос."""
+        """Удаляет объект без ссылки из профиля; при сбое удаление повторит воркер."""
         if avatar_id is None:
             return
         try:
             await self._s3.delete(self._avatar_key(user_id, avatar_id))
-        except IntegrationError as exc:
+            await self.uow.avatars.finish([avatar_id])
+            await self.uow.commit()
+        except (IntegrationError, PersistenceError) as exc:
             log.warning(
-                "Прежний аватар не удалён из хранилища",
+                "Уборка аватара не подтверждена",
                 extra={
                     "event": "users.avatar_cleanup_failed",
                     "user_id": str(user_id),

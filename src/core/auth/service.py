@@ -1,4 +1,5 @@
 import json
+import re
 from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
@@ -17,14 +18,21 @@ class AuthService:
     async def fetch_signing_keys(self) -> dict[str, RSAPublicKey]:
         """Публичные ключи подписи access-токенов из JWKS сервиса auth по `kid`."""
         try:
-            document = json.loads(await self._client.get_jwks())
+            entries = json.loads(await self._client.get_jwks())["keys"]
+            if not isinstance(entries, list):
+                raise ValueError("keys must be an array")
             keys: dict[str, RSAPublicKey] = {}
-            for jwk in document["keys"]:
+            for jwk in entries:
+                if not isinstance(jwk, dict):
+                    raise ValueError("JWK must be an object")
                 if jwk.get("alg") != "RS256" or jwk.get("use", "sig") != "sig":
                     continue
                 key = RSAAlgorithm.from_jwk(jwk)
                 if isinstance(key, RSAPublicKey):
-                    keys[str(jwk["kid"])] = key
+                    kid = jwk["kid"]
+                    if not isinstance(kid, str) or not kid:
+                        raise ValueError("kid must be a non-empty string")
+                    keys[kid] = key
         except (ValueError, KeyError, TypeError, InvalidKeyError) as exc:
             raise AuthBadResponseError({"reason": "malformed_jwks"}) from exc
         return keys
@@ -33,6 +41,16 @@ class AuthService:
         """Id и почта пользователя из auth."""
         try:
             data = json.loads(await self._client.get_me(access_token))
-            return Account(user_id=UUID(data["id"]), email=str(data["email"]).lower())
+            user_id, email = data["id"], data["email"]
+            if not isinstance(user_id, str) or not isinstance(email, str):
+                raise ValueError("Invalid account fields")
+            email = email.lower()
+            if (
+                len(email) > 254
+                or not email.isprintable()
+                or not re.fullmatch(r"[^@\s]+@[^@\s]+", email)
+            ):
+                raise ValueError("Invalid account email")
+            return Account(user_id=UUID(user_id), email=email)
         except (ValueError, KeyError, TypeError) as exc:
             raise AuthBadResponseError({"reason": "malformed_me"}) from exc

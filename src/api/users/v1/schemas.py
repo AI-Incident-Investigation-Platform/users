@@ -13,6 +13,8 @@ from pydantic import (
     model_validator,
 )
 
+from src.core.config import cfg
+
 # шаблон проверяется до перевода в нижний регистр, поэтому допускает заглавные
 type Username = Annotated[
     str,
@@ -94,7 +96,8 @@ class UserResponse(BaseModel):
         """Адрес аватара с версией: новая загрузка — новый адрес, кэш браузера не мешает."""
         if self.avatar_id is None:
             return None
-        return f"/api/v1/users/{self.id}/avatar?v={self.avatar_id}"
+        base = cfg.s3.public_endpoint.rstrip("/")
+        return f"{base}/{cfg.s3.bucket}/avatars/{self.id}/{self.avatar_id}"
 
 
 class UsersPageResponse(BaseModel):

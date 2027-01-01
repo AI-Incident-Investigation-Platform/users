@@ -59,6 +59,12 @@ layer = "integration"
 domain = "health"
 
 [[scenario]]
+id = "METRICS-002"
+title = "Отмена до заголовков попадает в лог и счётчик отдельно от ответов 500"
+layer = "integration"
+domain = "metrics"
+
+[[scenario]]
 id = "METRICS-001"
 title = "/metrics считает запросы по шаблону маршрута и ошибки по коду, без health и самого /metrics"
 layer = "integration"
@@ -99,6 +105,12 @@ id = "API-ADMISSION-001"
 title = "Запрос сверх предела одновременных сразу получает 503 с Retry-After, пробы проходят, освободившийся слот принимает снова"
 layer = "unit"
 domain = "api"
+
+[[scenario]]
+id = "DB-POOL-002"
+title = "Пул заменяет закрытое соединение до выдачи и повторно использует замену"
+layer = "integration"
+domain = "db"
 
 [[scenario]]
 id = "DB-POOL-001"
@@ -161,6 +173,18 @@ layer = "unit"
 domain = "security"
 
 [[scenario]]
+id = "SEC-JWKS-003"
+title = "Параллельные и повторные запросы различают отказ JWKS и отсутствие ключа до восстановления"
+layer = "unit"
+domain = "security"
+
+[[scenario]]
+id = "SEC-JWKS-004"
+title = "Некорректный kid в JWKS сохраняет прежние ключи до успешной ротации"
+layer = "unit"
+domain = "security"
+
+[[scenario]]
 id = "USERS-EVENT-001"
 title = "Регистрация в auth создаёт профиль один раз, почту меняет только более новое событие"
 layer = "integration"
@@ -185,6 +209,12 @@ layer = "integration"
 domain = "users"
 
 [[scenario]]
+id = "USERS-PROFILE-006"
+title = "Некорректный ответ auth/me даёт 502 без создания профиля, повтор создаёт один профиль"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
 id = "USERS-PROFILE-001"
 title = "Первое сохранение завершает онбординг; PATCH меняет только присланные поля, null очищает имя и рабочее время, но не юзернейм"
 layer = "integration"
@@ -198,7 +228,7 @@ domain = "users"
 
 [[scenario]]
 id = "USERS-NAME-001"
-title = "Юзернейм уникален без учёта регистра; проверка занятости точна и после потери фильтра Блума, фильтр пересобирается"
+title = "Юзернейм уникален без учёта регистра; проверка занятости точна и после потери фильтра Блума"
 layer = "integration"
 domain = "users"
 
@@ -250,6 +280,31 @@ title = "Аватар — PNG, JPEG или WebP не больше предела
 layer = "integration"
 domain = "users"
 [[scenario]]
+id = "USERS-AVATAR-003"
+title = "После сбоя загрузки и повтора профиль ссылается на доступный объект; откат до commit освобождает новый ключ"
+layer = "integration"
+domain = "users"
+[[scenario]]
+id = "USERS-AVATAR-004"
+title = "Удаление после создания профиля видит аватар, записанный до повторной блокировки"
+layer = "integration"
+domain = "users"
+[[scenario]]
+id = "USERS-AVATAR-005"
+title = "Задержанное удаление прежнего ключа не затрагивает следующую версию аватара"
+layer = "integration"
+domain = "users"
+[[scenario]]
+id = "USERS-AVATAR-006"
+title = "Число запросов за аватаром не зависит от размера картинки, соединение БД свободно при обращении в S3"
+layer = "integration"
+domain = "users"
+[[scenario]]
+id = "USERS-AVATAR-007"
+title = "Чтение снятой версии не затрагивает текущую ссылку при одновременной загрузке и удалении"
+layer = "integration"
+domain = "users"
+[[scenario]]
 id = "USERS-EMAIL-001"
 title = "Почту пользователя читает только email со служебным правом users.email.read"
 layer = "integration"
@@ -265,3 +320,105 @@ id = "RELEASE-001"
 title = "Версия сервиса и OpenAPI совпадает с версией проекта в pyproject.toml"
 layer = "unit"
 domain = "architecture"
+
+[[scenario]]
+id = "USERS-NAME-002"
+title = "Переименование видно при любом порядке публикации фильтра и при отказе добавления"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-003"
+title = "Проверка имени не обращается к фильтру, запись пересобирает его один раз пачками"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-010"
+title = "После потери временного фильтра или замка сборщик прекращает чтение и не публикует снимок"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-011"
+title = "При отмене сразу после создания временный фильтр имеет срок жизни"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-EVENT-005"
+title = "Некорректная попытка уходит в dead и освобождает место для следующих событий"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-PROFILE-005"
+title = "Параллельное создание профиля из auth/me и события сохраняет одну запись и новую почту"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-004"
+title = "Если два пользователя одновременно занимают имя, один получает 409"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-005"
+title = "При неполном фильтре ранний запрос и событие выбирают свободное имя без запроса на каждый суффикс"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-006"
+title = "Если между выбором имени и вставкой его занял другой пользователь, профиль получает следующий вариант"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-007"
+title = "Последняя попытка разрешает конкуренцию за имя и не блокирует запись другого профиля"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-008"
+title = "При перестроении фильтра профиль можно редактировать, переименование сохраняет изменения"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "USERS-NAME-009"
+title = "Первый PATCH при конфликте имени сохраняет исходный профиль без завершения онбординга"
+layer = "integration"
+domain = "users"
+
+[[scenario]]
+id = "API-HEALTH-001"
+title = "Готовность возвращает 503 до положительного ответа Dragonfly"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-LOG-006"
+title = "При обрыве HTTP статус учитывается после отправки заголовков, диагностика безопасна"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-AVATAR-001"
+title = "Ссылка ведёт на версию объекта в S3 и не раскрывает внутренний адрес"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-AVATAR-010"
+title = "Уборка аватаров повторяет сбой, подбирает поздний PUT и освобождает БД до S3"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-AVATAR-011"
+title = "Публикация и уборка сериализованы, активный PUT защищён между транзакциями"
+layer = "integration"
+domain = "users"

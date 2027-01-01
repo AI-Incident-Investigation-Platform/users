@@ -90,6 +90,7 @@ class Auth(BaseModel):
 
 
 class S3(BaseModel):
+    public_endpoint: str = "http://s3.localhost"
     endpoint_url: str = ""
     access_key: str = ""
     secret_key: str = ""
